@@ -15,14 +15,19 @@
     { id: '1y', label: '1년', months: 12 },
     { id: '3y', label: '3년', months: 36 }
   ];
-  var DEC = { gasoline: 2, diesel: 2, lpg: 2, premium: 2, kerosene: 2, dubai: 2, brent: 2, wti: 2, oman: 2, usdkrw: 1 };
-  var SHORT = { gasoline: '휘발유', diesel: '경유', lpg: 'LPG', premium: '고급휘발유', kerosene: '실내등유', dubai: '두바이', brent: '브렌트', wti: 'WTI', oman: '오만', usdkrw: '환율' };
-  var GROUP = { domestic: '국내', domestic_extra: '국내', crude: '국제 원유', fx: '환율' };
-  var TILES = ['gasoline', 'diesel', 'lpg', 'usdkrw', 'dubai', 'brent', 'wti', 'oman'];
+  var DEC = { gasoline: 2, diesel: 2, lpg: 2, premium: 2, kerosene: 2, dubai: 2, brent: 2, wti: 2, oman: 2, usdkrw: 1, jpykrw: 2, cnykrw: 2 };
+  var SHORT = { gasoline: '휘발유', diesel: '경유', lpg: 'LPG', premium: '고급휘발유', kerosene: '실내등유', dubai: '두바이', brent: '브렌트', wti: 'WTI', oman: '오만', usdkrw: '달러', jpykrw: '엔', cnykrw: '위안' };
+  // 최신 가격 타일은 묶음별로 한 줄씩
+  var TILE_GROUPS = [
+    { title: '국내 판매가격', keys: ['gasoline', 'diesel', 'lpg'] },
+    { title: '국제 원유가격', keys: ['dubai', 'brent', 'wti', 'oman'] },
+    { title: '환율', keys: ['usdkrw', 'jpykrw', 'cnykrw'] }
+  ];
+  var TILES = [].concat.apply([], TILE_GROUPS.map(function (g) { return g.keys; }));
   var SUMMARY = [
     { title: '국내 판매가격 (원/L)', keys: ['gasoline', 'diesel', 'lpg', 'premium', 'kerosene'] },
     { title: '국제 원유가격 ($/배럴)', keys: ['dubai', 'brent', 'wti', 'oman'] },
-    { title: '환율 (원/달러)', keys: ['usdkrw'] }
+    { title: '환율 (원, 엔은 100엔당)', keys: ['usdkrw', 'jpykrw', 'cnykrw'] }
   ];
   // slots: 계열 색 번호(--s1~--s4). 한 차트 안에서는 검증된 순서(1→4)대로 씀
   var CHARTS = [
@@ -33,7 +38,12 @@
     { id: 'crude', title: '국제 원유가격 추이', unit: '$/배럴', keys: ['dubai', 'brent', 'wti', 'oman'], slots: [1, 2, 3, 4],
       note: '두바이·오만은 현물, 브렌트는 ICE 선물, WTI는 NYMEX 선물 가격 · 거래일 기준' },
     { id: 'fx', title: '원/달러 환율 추이', unit: '원', keys: ['usdkrw'], slots: [1],
-      note: '오피넷이 국제원유가격을 원화로 환산할 때 쓴 환율을 거꾸로 계산한 값 (원/리터 × 158.987 ÷ $/배럴)' }
+      note: '오피넷이 국제원유가격을 원화로 환산할 때 쓴 환율을 거꾸로 계산한 값 (원/리터 × 158.987 ÷ $/배럴)' },
+    // 원/달러·원/100엔·원/위안은 값의 크기가 달라 한 차트에 겹치지 않고 따로 그림
+    { id: 'fx-jpy', title: '원/100엔 환율 추이', unit: '원 (100엔당)', keys: ['jpykrw'], slots: [2],
+      note: '서울외국환중개 매매기준율 · 은행 영업일 기준' },
+    { id: 'fx-cny', title: '원/위안 환율 추이', unit: '원', keys: ['cnykrw'], slots: [3],
+      note: '서울외국환중개 위안(CNH) 매매기준율 · 은행 영업일 기준' }
   ];
   function slotOf(cfg, key) { var i = cfg.keys.indexOf(key); return cfg.slots ? cfg.slots[i] : i + 1; }
   var WEEK = ['일', '월', '화', '수', '목', '금', '토'];
@@ -115,7 +125,7 @@
       }
     }
     var list = $('status-list');
-    var names = { opinet_station: '오피넷 주유소 판매가격', opinet_lpg: '오피넷 자동차충전소(LPG)', petronet_crude: '페트로넷 국제원유가격', opinet_fx: '오피넷 원화환산 → 환율' };
+    var names = { opinet_station: '오피넷 주유소 판매가격', opinet_lpg: '오피넷 자동차충전소(LPG)', petronet_crude: '페트로넷 국제원유가격', opinet_fx: '오피넷 원화환산 → 원/달러', smbs_fx: '서울외국환중개 → 원/엔·원/위안' };
     var st = DATA.meta.status || {};
     Object.keys(st).forEach(function (k) {
       var ok = /^성공/.test(st[k]);
@@ -180,37 +190,50 @@
     return s;
   }
 
+  function buildTile(key, r) {
+    var s = series[key];
+    var dec = DEC[key];
+    var last = s.pts[s.pts.length - 1];
+    var prev = s.pts[s.pts.length - 2];
+    var part = slice(key);
+    var first = part[0];
+
+    var card = el('article', 'tile');
+    card.setAttribute('aria-label', s.name);
+    var head = el('div', 'tile-head');
+    head.appendChild(el('span', 'tile-name', s.name));
+    card.appendChild(head);
+
+    var val = el('div', 'tile-value', fmt(last.v, dec));
+    val.appendChild(el('span', 'tile-unit', s.unit));
+    card.appendChild(val);
+    card.appendChild(el('div', 'tile-date', fmtDateW(last.d) + ' 기준'));
+
+    var deltas = el('div', 'tile-deltas');
+    if (prev) deltas.appendChild(deltaRow('전일', last.v - prev.v, prev.v, dec));
+    if (first && first !== last) deltas.appendChild(deltaRow(r.label, last.v - first.v, first.v, dec));
+    card.appendChild(deltas);
+    card.appendChild(sparkline(part));
+    return card;
+  }
+
   function renderTiles() {
     var wrap = $('tiles');
     wrap.textContent = '';
     var r = rangeObj();
-    TILES.forEach(function (key) {
-      var s = series[key];
-      if (!s || !s.pts.length) return;
-      var dec = DEC[key];
-      var last = s.pts[s.pts.length - 1];
-      var prev = s.pts[s.pts.length - 2];
-      var part = slice(key);
-      var first = part[0];
-
-      var card = el('article', 'tile');
-      card.setAttribute('aria-label', s.name);
-      var head = el('div', 'tile-head');
-      head.appendChild(el('span', 'tile-name', s.name));
-      head.appendChild(el('span', 'tile-group', GROUP[s.group] || ''));
-      card.appendChild(head);
-
-      var val = el('div', 'tile-value', fmt(last.v, dec));
-      val.appendChild(el('span', 'tile-unit', s.unit));
-      card.appendChild(val);
-      card.appendChild(el('div', 'tile-date', fmtDateW(last.d) + ' 기준'));
-
-      var deltas = el('div', 'tile-deltas');
-      if (prev) deltas.appendChild(deltaRow('전일', last.v - prev.v, prev.v, dec));
-      if (first && first !== last) deltas.appendChild(deltaRow(r.label, last.v - first.v, first.v, dec));
-      card.appendChild(deltas);
-      card.appendChild(sparkline(part));
-      wrap.appendChild(card);
+    TILE_GROUPS.forEach(function (g, gi) {
+      var keys = g.keys.filter(function (k) { return series[k] && series[k].pts.length; });
+      if (!keys.length) return;
+      var set = el('div', 'tile-set');
+      var h = el('h3', 'tile-set-title', g.title);
+      h.id = 'tile-set-' + gi;
+      set.appendChild(h);
+      var grid = el('div', 'tile-grid cols-' + g.keys.length);
+      grid.setAttribute('role', 'group');
+      grid.setAttribute('aria-labelledby', h.id);
+      keys.forEach(function (k) { grid.appendChild(buildTile(k, r)); });
+      set.appendChild(grid);
+      wrap.appendChild(set);
     });
   }
 

@@ -11,6 +11,9 @@
   - 원/달러 환율(일별)
       오피넷 국제원유가격 화면의 원화환산값(원/리터)과 달러값($/배럴)으로 역산
       (오피넷이 원화 환산에 쓴 환율. 두바이·브렌트·WTI 세 값이 같은 환율로 맞는지 확인한 뒤 저장)
+  - 원/100엔·원/위안 환율(영업일)
+      서울외국환중개 기간별 매매기준율 (차트용 XML, 키 불필요. 한국은행 ECOS 값과 같음)
+      위안은 서울외국환중개가 고시하는 위안(CNH) 매매기준율
 
   결과: data/prices.json (데이터), data/prices.js (페이지가 읽는 같은 내용)
   기존 data/prices.json 이 있으면 이어 붙이고(같은 날짜는 새 값으로), 5년 넘은 값은 지웁니다.
@@ -54,6 +57,8 @@ $SERIES = [ordered]@{
     wti      = @{ name = 'WTI';               unit = '$/배럴'; group = 'crude'; source = '페트로넷 · 일일국제원유가격 (NYMEX 선물)' }
     oman     = @{ name = '오만';              unit = '$/배럴'; group = 'crude'; source = '페트로넷 · 일일국제원유가격' }
     usdkrw   = @{ name = '원/달러 환율';      unit = '원';     group = 'fx';    source = '오피넷 · 국제원유가격 원화환산값에서 역산' }
+    jpykrw   = @{ name = '원/100엔 환율';     unit = '원';     group = 'fx';    source = '서울외국환중개 · 매매기준율' }
+    cnykrw   = @{ name = '원/위안 환율';      unit = '원';     group = 'fx';    source = '서울외국환중개 · 매매기준율 (CNH)' }
 }
 
 $Store = @{}
@@ -287,6 +292,36 @@ function Get-OpinetFx([datetime]$From, [datetime]$To) {
     $n
 }
 
+# ── 5. 원/100엔·원/위안 ─────────────────────────────────────────────
+function Get-SmbsFx([datetime]$From, [datetime]$To) {
+    # 기간별 매매기준율 화면의 차트 자료: <set label='26.12.11' value='816.53' />
+    # 원/100엔: JPY(100엔 기준 고시), 원/위안: CNH
+    $items = [ordered]@{ JPY = @{ key = 'jpykrw'; min = 300; max = 3000 }; CNH = @{ key = 'cnykrw'; min = 50; max = 600 } }
+    $n = 0
+    foreach ($cur in $items.Keys) {
+        $it = $items[$cur]
+        $f = $From
+        if ($Store[$it.key].Count -eq 0) { $f = $Today.AddDays(-(3 * 365 + 7)) }   # 처음 추가될 때는 3년치
+        foreach ($c in (Get-DateChunks $f $To 732)) {
+            $url = 'http://www.smbs.biz/ExRate/StdExRate_xml.jsp?arr_value={0}_{1}_{2}' -f $cur, $c.From.ToString('yyyy-MM-dd'), $c.To.ToString('yyyy-MM-dd')
+            $xml = $EucKr.GetString((Invoke-Http -Uri $url -Referer 'http://www.smbs.biz/ExRate/StdExRate.jsp'))
+            $sets = [regex]::Matches($xml, "<set\b[^>]*\blabel='(\d{2})\.(\d{2})\.(\d{2})'[^>]*\bvalue='([\d.,]+)'")
+            if ($sets.Count -eq 0) {
+                if ($xml -notmatch '<chart') { throw "서울외국환중개 응답이 차트 자료가 아닙니다 ($cur). 화면 구조가 바뀌었거나 접속이 막혔을 수 있습니다" }
+                continue                                                                # 이 기간 고시 없음(휴일)
+            }
+            foreach ($s in $sets) {
+                $d = '20{0}-{1}-{2}' -f $s.Groups[1].Value, $s.Groups[2].Value, $s.Groups[3].Value
+                if ($d -lt $c.From.ToString('yyyy-MM-dd') -or $d -gt $c.To.ToString('yyyy-MM-dd')) { throw "서울외국환중개 날짜가 기간 밖입니다 ($cur $d)" }
+                $v = ConvertTo-Number $s.Groups[4].Value
+                if ($null -eq $v -or $v -lt $it.min -or $v -gt $it.max) { throw "서울외국환중개 $cur 값이 이상합니다 ($d = $($s.Groups[4].Value))" }
+                Set-Point $it.key $d $v; $n++
+            }
+        }
+    }
+    $n
+}
+
 # ── 이전 데이터 불러오기 ─────────────────────────────────────────────
 $jsonPath = Join-Path $DataDir 'prices.json'
 $hadData = $false
@@ -314,7 +349,8 @@ $jobs = @(
     @{ id = 'opinet_station'; label = '오피넷 주유소 판매가격(휘발유·경유)'; run = { Get-OpinetStation $From $To } },
     @{ id = 'opinet_lpg';     label = '오피넷 자동차충전소 판매가격(LPG)';   run = { Get-OpinetLpg $From $To } },
     @{ id = 'petronet_crude'; label = '페트로넷 국제원유가격';               run = { Get-PetronetCrude $From $To } },
-    @{ id = 'opinet_fx';      label = '오피넷 원화환산값 → 환율';            run = { Get-OpinetFx $From $To } }
+    @{ id = 'opinet_fx';      label = '오피넷 원화환산값 → 환율';            run = { Get-OpinetFx $From $To } },
+    @{ id = 'smbs_fx';        label = '서울외국환중개 매매기준율(엔·위안)';  run = { Get-SmbsFx $From $To } }
 )
 $status = [ordered]@{}
 $failed = 0
@@ -349,7 +385,7 @@ $sb = New-Object Text.StringBuilder
 [void]$sb.Append('"updated_at":' + (J $KST.ToString("yyyy-MM-dd'T'HH:mm:ss'+09:00'", $Inv)))
 [void]$sb.Append(',"requested":{"from":' + (J $From.ToString('yyyy-MM-dd')) + ',"to":' + (J $To.ToString('yyyy-MM-dd')) + '}')
 [void]$sb.Append(',"status":{' + (($status.Keys | ForEach-Object { (J $_) + ':' + (J $status[$_]) }) -join ',') + '}')
-[void]$sb.Append(',"sources":[{"name":"오피넷","url":"https://www.opinet.co.kr/"},{"name":"페트로넷","url":"https://www.petronet.co.kr/"}]')
+[void]$sb.Append(',"sources":[{"name":"오피넷","url":"https://www.opinet.co.kr/"},{"name":"페트로넷","url":"https://www.petronet.co.kr/"},{"name":"서울외국환중개","url":"http://www.smbs.biz/"}]')
 [void]$sb.Append(',"order":[' + (($SERIES.Keys | ForEach-Object { J $_ }) -join ',') + ']')
 [void]$sb.Append('},"series":{')
 $firstSeries = $true

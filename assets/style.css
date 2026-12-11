@@ -111,14 +111,16 @@ button { font: inherit; color: inherit; }
 .section-hint { font-weight: 400; color: var(--ink-2); font-size: 12px; margin-left: 6px; }
 
 /* 최신 가격 타일 */
-.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 24px; }
+.tiles { display: flex; flex-direction: column; gap: 14px; margin-bottom: 24px; }
+.tile-set-title { font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 0 0 6px; }
+.tile-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.tile-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .tile {
   background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
   padding: 14px 16px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0;
 }
 .tile-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .tile-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tile-group { font-size: 11px; color: var(--ink-2); white-space: nowrap; }
 .tile-value { font-size: 28px; font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; margin-top: 4px; }
 .tile-unit { font-size: 13px; font-weight: 400; color: var(--ink-2); margin-left: 3px; }
 .tile-date { font-size: 12px; color: var(--ink-2); }
@@ -210,14 +212,15 @@ button { font: inherit; color: inherit; }
 .noscript, .error-box { background: var(--warn-bg); color: var(--warn-ink); padding: 14px 16px; border-radius: 8px; }
 
 @media (max-width: 960px) {
-  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tile-grid, .tile-grid.cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .charts { grid-template-columns: minmax(0, 1fr); }
   .foot { grid-template-columns: 1fr; }
 }
 @media (max-width: 520px) {
   .page { padding: 16px 12px 40px; }
   .top h1 { font-size: 21px; }
-  .tiles { gap: 8px; }
+  .tiles { gap: 12px; }
+  .tile-grid { gap: 8px; }
   .tile { padding: 11px 10px 10px; }
   .tile-value { font-size: 22px; }
   .delta-row { font-size: 12px; }
