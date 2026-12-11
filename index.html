@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>국내외 유가 한눈에 보기</title>
+<meta name="description" content="오피넷·페트로넷(한국석유공사) 자료로 보는 휘발유·경유·LPG 판매가격, 국제 원유가격(두바이·브렌트·WTI·오만), 원/달러 환율 추이">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3c5 7 9 11.5 9 16.5A9 9 0 0 1 7 19.5C7 14.5 11 10 16 3z' fill='%23257de0'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css?v=__BUILD__">
+<script>
+  // 화면 모드(자동·밝게·어둡게)를 그리기 전에 적용해 깜빡임을 막음
+  try { var t = localStorage.getItem('oil-theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch (e) {}
+</script>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <div class="top-title">
+      <h1>국내외 유가 한눈에 보기</h1>
+      <p class="sub">휘발유·경유·LPG 판매가격, 국제 원유가격, 원/달러 환율 · 출처 오피넷·페트로넷(한국석유공사)</p>
+    </div>
+    <div class="top-meta">
+      <span id="updated" class="updated"></span>
+      <button id="theme-btn" class="btn btn-ghost" type="button" aria-label="화면 모드 바꾸기">화면: 자동</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" role="status" hidden></div>
+
+  <nav class="filters" aria-label="보기 설정">
+    <div class="seg" id="range" role="group" aria-label="기간"></div>
+    <button id="csv-btn" class="btn" type="button">CSV 내려받기</button>
+  </nav>
+
+  <section aria-labelledby="h-today">
+    <h2 id="h-today" class="section-title">최신 가격 <span class="section-hint">전일 대비는 바로 앞 자료일과 비교, 기간 대비는 선택한 기간의 첫날과 비교</span></h2>
+    <div id="tiles" class="tiles"></div>
+  </section>
+
+  <section id="charts" class="charts" aria-label="추이 차트"></section>
+
+  <section class="card" aria-labelledby="h-summary">
+    <div class="card-head">
+      <h2 id="h-summary">기간 요약</h2>
+      <span id="summary-range" class="card-unit"></span>
+    </div>
+    <div class="table-wrap"><table id="summary" class="table"></table></div>
+  </section>
+
+  <footer class="foot">
+    <div class="foot-col">
+      <h3>자료 출처</h3>
+      <ul>
+        <li><a href="https://www.opinet.co.kr/" target="_blank" rel="noopener">오피넷</a> — 주유소·자동차충전소 평균 판매가격(일별, 부가세 포함), 국제원유 원화환산값</li>
+        <li><a href="https://www.petronet.co.kr/" target="_blank" rel="noopener">페트로넷</a> — 일일국제원유가격(두바이·브렌트·WTI·오만)</li>
+        <li>원/달러 환율은 오피넷이 국제원유가격을 원화로 바꿀 때 쓴 값을 거꾸로 계산한 것입니다(원/리터 × 158.987 ÷ $/배럴). 은행 고시 환율과 조금 다를 수 있습니다.</li>
+      </ul>
+    </div>
+    <div class="foot-col">
+      <h3>수집 상태</h3>
+      <ul id="status-list"></ul>
+    </div>
+  </footer>
+</div>
+
+<script src="data/prices.js?v=__BUILD__"></script>
+<script src="assets/app.js?v=__BUILD__"></script>
+</body>
+</html>

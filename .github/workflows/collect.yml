@@ -1,0 +1,120 @@
+name: 유가 수집·배포
+
+# 매일 두 번(한국시간 09:30, 16:30) 오피넷·페트로넷에서 유가를 받아 data 브랜치에 저장하고 사이트를 다시 배포합니다.
+# - 처음 한 번: 저장소 Settings > Pages > Build and deployment > Source 를 "GitHub Actions" 로 선택
+# - 수동 실행: Actions 탭 > 유가 수집·배포 > Run workflow
+#     days 칸에 숫자를 넣으면 그만큼 지난 기간을 다시 받습니다(비우면 평소처럼 최근 45일).
+# - main 에 코드를 올려도 한 번 수집한 뒤 사이트를 다시 배포합니다.
+# - 데이터는 data 브랜치에 '커밋 하나'만 남기는 방식(강제 푸시)으로 저장해 저장소 용량이 늘지 않습니다.
+# - GitHub 예약 실행은 수 분~수 시간 늦게 시작될 수 있습니다.
+run-name: ${{ github.event_name == 'schedule' && '유가 수집 (자동)' || github.event_name == 'push' && '유가 수집·배포 (코드 변경)' || inputs.deploy_only && '사이트 배포 (수동)' || '유가 수집 (수동)' }}
+
+on:
+  schedule:
+    - cron: "30 0 * * *"   # UTC 00:30 = 한국시간 09:30
+    - cron: "30 7 * * *"   # UTC 07:30 = 한국시간 16:30
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "다시 받을 기간(일). 비우면 자동(최근 45일)"
+        required: false
+        default: ""
+      deploy_only:
+        description: "수집하지 않고 사이트만 다시 배포"
+        required: false
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - "index.html"
+      - "assets/**"
+      - "collector/**"
+      - ".github/workflows/collect.yml"
+
+permissions:
+  contents: write   # data 브랜치 저장
+  pages: write      # 사이트 배포
+  id-token: write
+
+concurrency:
+  group: collect-and-deploy
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DEPLOY_ONLY: ${{ inputs.deploy_only == true }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 이전 데이터 가져오기 (data 브랜치)
+        run: |
+          mkdir -p data
+          if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
+            git fetch --depth=1 origin data
+            git archive FETCH_HEAD | tar -x -C data
+            echo "이전 데이터를 가져왔습니다."
+          else
+            echo "data 브랜치가 아직 없습니다 (첫 수집이면 3년치를 받습니다)."
+          fi
+
+      - name: 유가 수집 (오피넷·페트로넷)
+        if: env.DEPLOY_ONLY != 'true'
+        shell: pwsh
+        env:
+          DAYS: ${{ inputs.days }}
+        run: |
+          $d = 0
+          [void][int]::TryParse("$env:DAYS", [ref]$d)
+          ./collector/collect.ps1 -DataDir data -Days $d
+
+      - name: 데이터 저장 (data 브랜치)
+        if: env.DEPLOY_ONLY != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd data
+          cat > README.md <<'EOF'
+          # 수집 데이터 (자동 생성)
+          이 브랜치는 '유가 수집·배포' 워크플로가 매번 통째로 덮어씁니다. 직접 고치지 마세요.
+          - prices.json : 일별 유가·환율 (계열별 날짜:값)
+          - prices.js   : 같은 내용을 페이지가 바로 읽을 수 있게 감싼 파일
+          EOF
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "유가 데이터 $(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M') KST (실행 #${GITHUB_RUN_NUMBER})"
+          AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic ${AUTH}" push -q -f "https://github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/data
+          rm -rf .git README.md
+          echo "data 브랜치 저장 완료"
+
+      - name: 사이트 파일 만들기
+        run: |
+          mkdir -p _site/data
+          cp index.html _site/
+          cp -r assets _site/
+          if [ -f data/prices.js ]; then cp data/prices.js data/prices.json _site/data/; else echo "::warning::데이터 파일이 없습니다"; fi
+          BUILD="${GITHUB_SHA::7}-${GITHUB_RUN_NUMBER}"
+          sed -i "s/__BUILD__/${BUILD}/g" _site/index.html
+          touch _site/.nojekyll
+          du -sh _site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
