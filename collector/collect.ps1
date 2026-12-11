@@ -323,7 +323,7 @@ foreach ($j in $jobs) {
     try {
         $n = & $j.run
         if ($n -le 0) { throw '받은 값이 없습니다' }
-        $status[$j.id] = "성공 · 값 $n개"
+        $status[$j.id] = "성공 · 값 ${n}개"     # $n개 로 쓰면 '개'까지 변수 이름으로 읽힘
         Write-Host ("[성공] {0}: 값 {1}개 ({2:0.0}초)" -f $j.label, $n, ((Get-Date) - $t0).TotalSeconds)
     } catch {
         $failed++
