@@ -38,7 +38,7 @@
     { id: 'crude', title: '국제 원유가격 추이', unit: '$/배럴', keys: ['dubai', 'brent', 'wti', 'oman'], slots: [1, 2, 3, 4],
       note: '두바이·오만은 현물, 브렌트는 ICE 선물, WTI는 NYMEX 선물 가격 · 거래일 기준' },
     { id: 'fx', title: '원/달러 환율 추이', unit: '원', keys: ['usdkrw'], slots: [1],
-      note: '오피넷이 국제원유가격을 원화로 환산할 때 쓴 환율을 거꾸로 계산한 값 (원/리터 × 158.987 ÷ $/배럴)' },
+      note: '서울외국환중개 매매기준율 · 은행 영업일 기준' },
     // 원/달러·원/100엔·원/위안은 값의 크기가 달라 한 차트에 겹치지 않고 따로 그림
     { id: 'fx-jpy', title: '원/100엔 환율 추이', unit: '원 (100엔당)', keys: ['jpykrw'], slots: [2],
       note: '서울외국환중개 매매기준율 · 은행 영업일 기준' },
@@ -125,7 +125,7 @@
       }
     }
     var list = $('status-list');
-    var names = { opinet_station: '오피넷 주유소 판매가격', opinet_lpg: '오피넷 자동차충전소(LPG)', petronet_crude: '페트로넷 국제원유가격', opinet_fx: '오피넷 원화환산 → 원/달러', smbs_fx: '서울외국환중개 → 원/엔·원/위안' };
+    var names = { opinet_station: '오피넷 주유소 판매가격', opinet_lpg: '오피넷 자동차충전소(LPG)', petronet_crude: '페트로넷 국제원유가격', smbs_fx: '서울외국환중개 매매기준율(달러·엔·위안)' };
     var st = DATA.meta.status || {};
     Object.keys(st).forEach(function (k) {
       var ok = /^성공/.test(st[k]);

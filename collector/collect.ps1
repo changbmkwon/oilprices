@@ -8,12 +8,10 @@
       오피넷 자동차충전소 평균판매가격 CSV → 자동차용부탄(LPG)
   - 국제 원유가격(일별)
       페트로넷 일일국제원유가격            → 두바이·브렌트(ICE)·WTI(NYMEX)·오만
-  - 원/달러 환율(일별)
-      오피넷 국제원유가격 화면의 원화환산값(원/리터)과 달러값($/배럴)으로 역산
-      (오피넷이 원화 환산에 쓴 환율. 두바이·브렌트·WTI 세 값이 같은 환율로 맞는지 확인한 뒤 저장)
-  - 원/100엔·원/위안 환율(영업일)
+  - 원/달러·원/100엔·원/위안 환율(은행 영업일)
       서울외국환중개 기간별 매매기준율 (차트용 XML, 키 불필요. 한국은행 ECOS 값과 같음)
       위안은 서울외국환중개가 고시하는 위안(CNH) 매매기준율
+      계열의 출처가 바뀌면(예: 예전 오피넷 역산 원/달러) 이전 값을 버리고 3년치를 새 출처로 다시 받음
 
   결과: data/prices.json (데이터), data/prices.js (페이지가 읽는 같은 내용)
   기존 data/prices.json 이 있으면 이어 붙이고(같은 날짜는 새 값으로), 5년 넘은 값은 지웁니다.
@@ -39,7 +37,6 @@ $Inv        = [Globalization.CultureInfo]::InvariantCulture
 $EucKr      = [Text.Encoding]::GetEncoding(949)
 $Utf8       = New-Object Text.UTF8Encoding $false
 $UA         = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
-$BBL_L      = 158.987294928     # 1배럴 = 158.987 리터
 $KEEP_YEARS = 5
 $KST        = [DateTime]::UtcNow.AddHours(9)
 $Today      = $KST.Date
@@ -56,10 +53,18 @@ $SERIES = [ordered]@{
     brent    = @{ name = '브렌트';            unit = '$/배럴'; group = 'crude'; source = '페트로넷 · 일일국제원유가격 (ICE 선물)' }
     wti      = @{ name = 'WTI';               unit = '$/배럴'; group = 'crude'; source = '페트로넷 · 일일국제원유가격 (NYMEX 선물)' }
     oman     = @{ name = '오만';              unit = '$/배럴'; group = 'crude'; source = '페트로넷 · 일일국제원유가격' }
-    usdkrw   = @{ name = '원/달러 환율';      unit = '원';     group = 'fx';    source = '오피넷 · 국제원유가격 원화환산값에서 역산' }
+    usdkrw   = @{ name = '원/달러 환율';      unit = '원';     group = 'fx';    source = '서울외국환중개 · 매매기준율' }
     jpykrw   = @{ name = '원/100엔 환율';     unit = '원';     group = 'fx';    source = '서울외국환중개 · 매매기준율' }
     cnykrw   = @{ name = '원/위안 환율';      unit = '원';     group = 'fx';    source = '서울외국환중개 · 매매기준율 (CNH)' }
 }
+# 서울외국환중개 통화코드 → 계열 (값이 이 범위를 벗어나면 화면 구조가 바뀐 것으로 보고 멈춤)
+$SMBS = [ordered]@{
+    USD = @{ key = 'usdkrw'; min = 500; max = 3000 }
+    JPY = @{ key = 'jpykrw'; min = 300; max = 3000 }     # 100엔당
+    CNH = @{ key = 'cnykrw'; min = 50;  max = 600 }
+}
+$PrevSource = @{}     # 이전 prices.json 에 적힌 계열별 출처
+$Replaced = @{}       # 이번 실행에서 새 출처 값으로 통째로 바꾼 계열
 
 $Store = @{}
 foreach ($k in $SERIES.Keys) { $Store[$k] = New-Object 'System.Collections.Generic.SortedDictionary[string,double]' }
@@ -248,60 +253,16 @@ function Get-PetronetCrude([datetime]$From, [datetime]$To) {
     $n
 }
 
-# ── 4. 오피넷 국제원유 원화환산값 → 원/달러 환율 ─────────────────────
-function Read-OpinetTbody([string]$Html, [string]$Id) {
-    $res = @{}
-    $m = [regex]::Match($Html, "<tbody id=`"$Id`"[\s\S]*?</tbody>")
-    if (-not $m.Success) { return $res }
-    foreach ($row in [regex]::Matches($m.Value, '<tr[^>]*>([\s\S]*?)</tr>')) {
-        $cells = @([regex]::Matches($row.Groups[1].Value, '<td[^>]*>\s*([^<]*?)\s*</td>') | ForEach-Object { $_.Groups[1].Value.Trim() })
-        if ($cells.Count -lt 2) { continue }
-        $d = ConvertTo-IsoDate $cells[0]
-        if (-not $d) { continue }
-        $res[$d] = @($cells[1..($cells.Count - 1)] | ForEach-Object { ConvertTo-Number $_ })
-    }
-    $res
-}
-
-function Get-OpinetFx([datetime]$From, [datetime]$To) {
-    $n = 0; $skipped = 0
-    foreach ($c in (Get-DateChunks $From $To 200)) {
-        $body = 'TERM=D' + (Format-OpinetRange $c.From $c.To) +
-                ('&STDDATE={0}&ENDDATE={1}' -f $c.From.ToString('yyyyMMdd'), $c.To.ToString('yyyyMMdd')) +
-                '&SEL_DIV=div_dar&OILSRTCD=001&OILSRTCD=002&OILSRTCD=003&OILSRTCD1=001&OILSRTCD2=002&OILSRTCD3=003'
-        $html = $Utf8.GetString((Invoke-Http -Uri 'https://www.opinet.co.kr/glopcoilSelect.do' -Method POST -Body $body))
-        $won = Read-OpinetTbody $html 'tbody1'     # 원/리터
-        $usd = Read-OpinetTbody $html 'tbody2'     # $/배럴
-        if ($usd.Count -eq 0 -and $c.To -ge $Today.AddDays(-3)) { throw '오피넷 국제원유 표를 찾지 못했습니다' }
-        foreach ($d in $usd.Keys) {
-            if (-not $won.ContainsKey($d)) { continue }
-            $rates = New-Object System.Collections.Generic.List[double]
-            for ($k = 0; $k -lt [Math]::Min($usd[$d].Count, $won[$d].Count); $k++) {
-                $u = $usd[$d][$k]; $w = $won[$d][$k]
-                if ($u -gt 0 -and $w -gt 0) { $rates.Add($w * $BBL_L / $u) }
-            }
-            if ($rates.Count -eq 0) { continue }
-            $min = ($rates | Measure-Object -Minimum).Minimum
-            $max = ($rates | Measure-Object -Maximum).Maximum
-            $avg = ($rates | Measure-Object -Average).Average
-            if (($max - $min) -gt 1.0 -or $avg -lt 500 -or $avg -gt 3000) { $skipped++; continue }   # 세 유종 환율이 다르면 믿지 않음
-            Set-Point 'usdkrw' $d ([Math]::Round($avg, 2)); $n++
-        }
-    }
-    if ($skipped) { Write-Host "  (환율 역산이 맞지 않아 건너뛴 날 $skipped 일)" }
-    $n
-}
-
-# ── 5. 원/100엔·원/위안 ─────────────────────────────────────────────
+# ── 4. 서울외국환중개 매매기준율 → 원/달러·원/100엔·원/위안 ──────────
 function Get-SmbsFx([datetime]$From, [datetime]$To) {
     # 기간별 매매기준율 화면의 차트 자료: <set label='26.12.11' value='816.53' />
-    # 원/100엔: JPY(100엔 기준 고시), 원/위안: CNH
-    $items = [ordered]@{ JPY = @{ key = 'jpykrw'; min = 300; max = 3000 }; CNH = @{ key = 'cnykrw'; min = 50; max = 600 } }
+    # 처음 받는 계열이거나 출처가 바뀐 계열은 3년치를 받아 이전 값을 통째로 바꿈(출처가 섞이지 않게)
     $n = 0
-    foreach ($cur in $items.Keys) {
-        $it = $items[$cur]
-        $f = $From
-        if ($Store[$it.key].Count -eq 0) { $f = $Today.AddDays(-(3 * 365 + 7)) }   # 처음 추가될 때는 3년치
+    foreach ($cur in $SMBS.Keys) {
+        $it = $SMBS[$cur]
+        $replace = $Store[$it.key].Count -eq 0 -or ($PrevSource[$it.key] -and $PrevSource[$it.key] -ne $SERIES[$it.key].source)
+        $f = if ($replace) { $Today.AddDays(-(3 * 365 + 7)) } else { $From }
+        $got = New-Object 'System.Collections.Generic.SortedDictionary[string,double]'
         foreach ($c in (Get-DateChunks $f $To 732)) {
             $url = 'http://www.smbs.biz/ExRate/StdExRate_xml.jsp?arr_value={0}_{1}_{2}' -f $cur, $c.From.ToString('yyyy-MM-dd'), $c.To.ToString('yyyy-MM-dd')
             $xml = $EucKr.GetString((Invoke-Http -Uri $url -Referer 'http://www.smbs.biz/ExRate/StdExRate.jsp'))
@@ -315,9 +276,12 @@ function Get-SmbsFx([datetime]$From, [datetime]$To) {
                 if ($d -lt $c.From.ToString('yyyy-MM-dd') -or $d -gt $c.To.ToString('yyyy-MM-dd')) { throw "서울외국환중개 날짜가 기간 밖입니다 ($cur $d)" }
                 $v = ConvertTo-Number $s.Groups[4].Value
                 if ($null -eq $v -or $v -lt $it.min -or $v -gt $it.max) { throw "서울외국환중개 $cur 값이 이상합니다 ($d = $($s.Groups[4].Value))" }
-                Set-Point $it.key $d $v; $n++
+                $got[$d] = $v
             }
         }
+        if ($got.Count -eq 0) { continue }
+        if ($replace) { $Store[$it.key].Clear(); $script:Replaced[$it.key] = $true }   # 한 통화를 다 받은 뒤에만 지움
+        foreach ($kv in $got.GetEnumerator()) { Set-Point $it.key $kv.Key $kv.Value; $n++ }
     }
     $n
 }
@@ -330,6 +294,7 @@ if (Test-Path -LiteralPath $jsonPath) {
         $prev = [IO.File]::ReadAllText($jsonPath, $Utf8) | ConvertFrom-Json
         foreach ($k in $SERIES.Keys) {
             $sr = $prev.series.$k
+            if ($sr -and $sr.source) { $PrevSource[$k] = [string]$sr.source }
             if ($sr -and $sr.points) {
                 foreach ($p in $sr.points.PSObject.Properties) { $Store[$k][[string]$p.Name] = [double]$p.Value; $hadData = $true }
             }
@@ -349,8 +314,7 @@ $jobs = @(
     @{ id = 'opinet_station'; label = '오피넷 주유소 판매가격(휘발유·경유)'; run = { Get-OpinetStation $From $To } },
     @{ id = 'opinet_lpg';     label = '오피넷 자동차충전소 판매가격(LPG)';   run = { Get-OpinetLpg $From $To } },
     @{ id = 'petronet_crude'; label = '페트로넷 국제원유가격';               run = { Get-PetronetCrude $From $To } },
-    @{ id = 'opinet_fx';      label = '오피넷 원화환산값 → 환율';            run = { Get-OpinetFx $From $To } },
-    @{ id = 'smbs_fx';        label = '서울외국환중개 매매기준율(엔·위안)';  run = { Get-SmbsFx $From $To } }
+    @{ id = 'smbs_fx';        label = '서울외국환중개 매매기준율(달러·엔·위안)'; run = { Get-SmbsFx $From $To } }
 )
 $status = [ordered]@{}
 $failed = 0
@@ -393,7 +357,11 @@ foreach ($k in $SERIES.Keys) {
     if (-not $firstSeries) { [void]$sb.Append(',') }
     $firstSeries = $false
     $m = $SERIES[$k]
-    [void]$sb.Append((J $k) + ':{"name":' + (J $m.name) + ',"unit":' + (J $m.unit) + ',"group":' + (J $m.group) + ',"source":' + (J $m.source) + ',"points":{')
+    $src = $m.source
+    # 출처를 바꾸려 했지만 이번에 새 값을 못 받은 환율은 예전 값·예전 출처를 그대로 둠(다음 실행에서 다시 바꿈)
+    $isSmbs = @($SMBS.Values | Where-Object { $_.key -eq $k }).Count -gt 0
+    if ($isSmbs -and $PrevSource[$k] -and $PrevSource[$k] -ne $src -and -not $Replaced[$k]) { $src = $PrevSource[$k] }
+    [void]$sb.Append((J $k) + ':{"name":' + (J $m.name) + ',"unit":' + (J $m.unit) + ',"group":' + (J $m.group) + ',"source":' + (J $src) + ',"points":{')
     $first = $true
     foreach ($kv in $Store[$k].GetEnumerator()) {
         if (-not $first) { [void]$sb.Append(',') }
